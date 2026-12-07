@@ -1,6 +1,5 @@
-#------------------------------------------------#
-####           Packages and Source            ####
-#------------------------------------------------#
+
+#### Packages and Functions ----------------------------------------------------
 
 ## Packages
 library(tidyverse)
@@ -15,6 +14,7 @@ library(glmmTMB)
 library(MuMIn)
 library(marginaleffects)
 library(emmeans)
+library(ggtext)
 
 ## Source custom functions
 source("scripts/sea_watch_functions.R")
@@ -22,87 +22,30 @@ source("scripts/sea_watch_functions.R")
 
 
 
-#------------------------------------------------#
-####     Read and Clean Manipulated Data      ####
-#------------------------------------------------#
 
-## Clean
-swdat <- tibble(read.csv("data/sea_watch_cleaned_data_20241216.csv")) %>% 
-  select(-c(time.of.obs, start.time.2, wind.dir.speed, visibility)) %>% 
-  rename(observer = principle.observer,
-         count = day.total) %>% 
-  mutate(date = as.Date(date),
-         start.datetime = paste(date, start.time),
-         start.datetime = gsub("\\d*\\-\\d*\\-\\d*\\s\\NA", "NA", start.datetime),
-         start.datetime = ifelse(start.datetime == "NA", NA, start.datetime),
-         start.datetime = ymd_hm(start.datetime, tz = "America/New_York"),
-         observer = ifelse(observer == "SB/ZK", "SB/RZK", observer),
-         observer = ifelse(observer == "RZK/SB", "SB/RZK", observer),
-         observer = ifelse(observer == "STB/RZK", "SB/RZK", observer),
-         observer = ifelse(observer == "ZK", "RZK", observer),
-         species = ifelse(species == "SUSC/BLSC", "BLSC/SUSC", species)) %>% 
-  filter(year != 2014 & year != 2015,
-         species != "GBBG",
-         species != "HERG") %>% 
-  select(-c(wind.direction, visibility.score))
+#### Read in Cleaned Data ------------------------------------------------------
+
+## Read in the data for analysis
+swdat <- tibble(read.csv("data/seawatch_cleaned_data_final.csv"))
 
 
 
 
-#------------------------------------------------#
-####           Add in Weather Data            ####
-#------------------------------------------------#
-
-## Read in weather data from the Schoodic D2258 weather station
-schweather <- read.csv("data/schoodic_weather_data_D2258_20250417.csv") %>% 
-  filter(altimeter_set_1 != "Pascals") %>% 
-  as_tibble() %>% 
-  rename_with(., ~str_remove(., "_set_1d"), .cols = everything()) %>% 
-  rename_with(., ~str_remove(., "_set_1"), .cols = everything()) %>% 
-  rename_with(., tolower, .cols = everything()) %>% 
-  rename_with(., ~str_replace_all(., "_", "."), .cols = everything()) %>% 
-  select(date.time, wind.speed, wind.direction, pressure) %>% 
-  mutate(datetime = as_datetime(date.time, tz = "America/New_York"),
-         date = date(datetime),
-         wind.speed = as.numeric(wind.speed),
-         wind.direction = as.numeric(wind.direction),
-         pressure = round(as.numeric(pressure), digits = 3))
 
 
-## Get a list of the dates of survey from the seawatch data
-dates <- swdat %>% 
-  select(date, total.obs.mins) %>% 
-  distinct() %>% 
-  filter(total.obs.mins > 0) %>% 
-  select(date)
+#### Summary Stats -------------------------------------------------------------
 
-
-## Run a pmap function for each date and time combination, looping it through
-## the avg_weather() function and compiling all into one long dataframe
-avgweatherdat <- map_dfr(dates$date, avg_windp)
-
-
-## Join this onto seawatch data for modelling
-swdat2 <- swdat %>% 
-  left_join(., avgweatherdat, by = "date")
-
-
-
-
-#------------------------------------------------#
-####              Summary Stats               ####
-#------------------------------------------------#
-
-## Number of days surveyed from 2016 - 2024 -- 655
-swdat2 %>% 
+## Number of days surveyed from 2016 - 2025 -- 725
+survdays <- swdat %>% 
   mutate(filt = ifelse(count == 0 & obs.hours == 0, "rm", "keep")) %>% 
   filter(filt == "keep") %>% 
   distinct(date) %>% 
   nrow()
+survdays
 
 
-## Average days surveyed per year 2016 - 2024 -- 73
-swdat2 %>% 
+## Average days surveyed per year 2016 - 2025 -- 73
+swdat %>% 
   mutate(filt = ifelse(count == 0 & obs.hours == 0, "rm", "keep")) %>% 
   filter(filt == "keep") %>% 
   select(date, year) %>% 
@@ -114,15 +57,15 @@ swdat2 %>%
             sd = sd(days))
 
 
-## Total hours surveyed -- 2,563 hours
-swdat2 %>% 
+## Total hours surveyed -- 2,787 hours
+swdat %>% 
   select(date, obs.hours) %>% 
   distinct() %>% 
   summarise(time = sum(obs.hours))
 
 
-## Number of observers -- 29 levels but 19 human observers
-swdat2 %>% 
+## Number of observers -- 33 levels but 21 individuals collected data
+swdat %>% 
   filter(!is.na(observer)) %>% 
   distinct(observer) %>% 
   arrange(observer) %>% 
@@ -130,7 +73,7 @@ swdat2 %>%
 
 
 ## Total hours by season and mean hours per season
-hps <- swdat2 %>% 
+hps <- swdat %>% 
   select(year, date, obs.hours) %>% 
   distinct() %>% 
   group_by(year) %>% 
@@ -138,17 +81,18 @@ hps <- swdat2 %>%
 hps
 
 hps %>% 
-  summarise(mean = mean(total.effort))
+  summarise(mean = mean(total.effort),
+            sd = sd(total.effort))
 
 
 ## Mean hours of effort per day for each season
-swdat2 %>%  
+swdat %>%  
   select(year, date, obs.hours) %>% 
   distinct() %>% 
   group_by(year) %>% 
   summarise(mean.daily.effort = mean(obs.hours))
 
-swdat2 %>% 
+swdat %>% 
   select(year, date, obs.hours) %>% 
   distinct() %>% 
   group_by(year) %>% 
@@ -156,24 +100,12 @@ swdat2 %>%
   summarise(mean = mean(mean.daily.effort))
 
 
-## Total individual birds recorded -- 490,208 individuals
-swdat2 %>%
-  summarise(count = sum(count))
-
-
-## Total individual birds and birds per hour of effort by year
-swdat2 %>% 
-  group_by(year) %>% 
-  summarise(total.indiv = sum(count)) %>% 
-  left_join(., hps, by = "year") %>% 
-  mutate(bph = total.indiv/total.effort)
-
-
 ## Totals by species
-tbs <- swdat2 %>%
+tbs <- swdat %>%
   group_by(species) %>%
   summarise(total.indiv = sum(count)) %>%
   arrange(species)
+
 tbs %>% 
   arrange(-total.indiv) %>% 
   print(n = 20)
@@ -183,16 +115,15 @@ tbs %>%
 
 
 
-#------------------------------------------------#
-####        Format Data for Modelling         ####
-#------------------------------------------------#
+
+#### Format Data for Modelling -------------------------------------------------
 
 ## Read in species groupings file
 sp.groups <- read.csv("outputs/species_groupings2.csv") 
 
 
 ## Format data, add in the species groupings, and clean covariate columns
-twd <- swdat2 %>% 
+twd <- swdat %>% 
   left_join(., sp.groups, by = "species") %>% 
   mutate(grouping2 = grouping,
          grouping2 = ifelse(species == "DCCO", "DC Cormorant", grouping2),
@@ -224,9 +155,8 @@ twd <- swdat2 %>%
 
   
 
-#------------------------------------------------#
-####         Seabird Trend Modelling          ####
-#------------------------------------------------#
+
+#### Total Trend Modelling -----------------------------------------------------
 
 ### Clean data
 ## Remove non-species from seabird data        
@@ -253,9 +183,9 @@ spyears <- wbd %>%
   arrange(-years.detected)
 
 
-## Create list of the species from all 9 years
+## Create list of the species from all 10 years
 tsplist <- spyears %>% 
-  filter(years.detected == 9) %>% 
+  filter(years.detected == 10) %>% 
   select(species) %>% 
   as.list()
 
@@ -267,12 +197,6 @@ seabird.dat <- wbd %>%
 
 
 ### Summary stats for results
-## Total count by species
-seabird.dat %>% 
-  group_by(species) %>% 
-  summarise(count = sum(count)) %>% 
-  arrange(-count)
-
 ## Total seabird count
 seabird.dat %>% 
   group_by(species) %>% 
@@ -280,12 +204,36 @@ seabird.dat %>%
   arrange(-count) %>% 
   summarise(sum = sum(count))
 
+## Total count by species
+totcountsum <- seabird.dat %>% 
+  group_by(species) %>% 
+  summarise(total.count = sum(count)) %>% 
+  arrange(-total.count)
+totcountsum
+
+## Total count by year
+seabird.dat %>% 
+  group_by(year) %>% 
+  summarise(count = sum(count)) %>% 
+  arrange(-count) %>% 
+  summarise(mean = mean(count))
+
 ## Total count by species by year 
 seabird.dat %>% 
   group_by(species, year) %>% 
   summarise(count = sum(count)) %>%
   arrange(-count) %>% 
   pivot_wider(names_from = year, values_from = count)
+
+## Average count by species by year
+meanspsum <- seabird.dat %>% 
+  group_by(species, year) %>% 
+  summarise(count = sum(count)) %>%
+  arrange(-count) %>% 
+  group_by(species) %>% 
+  summarise(avg.count = mean(count)) %>% 
+  arrange(-avg.count)
+meanspsum
 
 ## Number of days counted on
 seabird.dat %>% 
@@ -297,6 +245,25 @@ seabird.dat %>%
   summarise(detection.days = sum(dd)) %>% 
   arrange(-detection.days)
 
+## Frequency (what percentage of days surveyed are each species seen)
+freqtabsum <- seabird.dat %>% 
+  group_by(species, date) %>% 
+  summarise(count = sum(count)) %>% 
+  filter(count > 0) %>% 
+  mutate(dd = 1) %>% 
+  group_by(species) %>% 
+  summarise(detection.days = sum(dd)) %>% 
+  arrange(-detection.days) %>% 
+  mutate(freq = detection.days/survdays) %>% 
+  select(species, freq)
+freqtabsum 
+
+## Create table for supplement (Table S1)
+tabs1 <- left_join(freqtabsum, totcountsum, by = "species") %>% 
+  left_join(., meanspsum, by = "species")
+
+# write.csv(tabs1, "outputs/forpub/Table_S1.csv", row.names = F)
+
 
 ### Final cleaning for modelling
 ## Finalizing data for models by removing NAs
@@ -304,283 +271,547 @@ sbmd <- seabird.dat %>%
   group_by(date, year, doy, tsm, species, total.obs.mins, obs.hours, wind.speed, 
            wind.dir.cos, wind.dir.sin, pressure, observer) %>% 
   summarise(count = sum(count)) %>% 
-  na.omit(.)
+  na.omit(.) %>% 
+  mutate(year.f = year)
 
 
-### All seabirds model
+### All marine birds model
+## Data input
+all.mb <- sbmd %>%
+  ungroup() %>% 
+  select(-c(date, total.obs.mins)) %>%
+  na.omit(.) %>% 
+  mutate(year = scale(year),
+         doy = scale(doy),
+         tsm = scale(tsm),
+         pressure = scale(pressure),
+         wind.speed = scale(wind.speed),
+         wind.dir.cos = scale(wind.dir.cos),
+         wind.dir.sin = scale(wind.dir.sin),
+         obs.hours = scale(obs.hours))
+
 ## Run model selection steps for all seabirds
-distribution_test(sbmd, group = "Seabirds")
-model_tests(sbmd, group = "Seabirds", distrib = "nbinom")
-dredge_count_models(sbmd, group = "Seabirds", distrib = "nbinom") 
-summary(seabirds_topmod)
-
-
-## Check model residuals
-sim.modallt = simulateResiduals(seabirds_topmod, plot = T)
-testOutliers(sim.modallt, type = "bootstrap")
+distribution_test(all.mb, group = "Seabirds")
+model_tests(all.mb, group = "Seabirds", distrib = "nbinom")
+dredge_count_models(all.mb, group = "Seabirds", distrib = "nbinom") 
+summary(seabirds_avgmod)
+sw(seabirds_avgmod)["cond(year)"] ## No support for year trend
 
 
 
 
-#------------------------------------------------#
-####         Species Trend Modelling          ####
-#------------------------------------------------#
+
+#### Species Trend Modelling ---------------------------------------------------
 
 ## Many species should have quadratic doy, see plot
 sbmd %>% 
-  filter(species == "NOGA") %>% 
+  filter(species == "COEI") %>% 
   ggplot(aes(x = doy, y = count)) +
   geom_point()
 
-
+source("scripts/sea_watch_functions.R")
 ### Run model selection steps for each grouping
 ## Common Eider
-distribution_test(sbmd, group = "COEI")
-model_tests(sbmd, group = "COEI", distrib = "nbinom+zi")
-dredge_count_models(sbmd, group = "COEI", distrib = "nbinom+zi")
-test_final_mod(coei_topmod)
-summary(coei_topmod)
+coei.d <- sbmd %>%
+  filter(species == "COEI") %>%
+  ungroup() %>% 
+  select(-c(species, date, total.obs.mins)) %>%
+  na.omit(.) %>% 
+  mutate(year = scale(year),
+         doy = scale(doy),
+         tsm = scale(tsm),
+         pressure = scale(pressure),
+         wind.speed = scale(wind.speed),
+         wind.dir.cos = scale(wind.dir.cos),
+         wind.dir.sin = scale(wind.dir.sin),
+         obs.hours = scale(obs.hours))
+
+distribution_test(coei.d, group = "COEI")
+model_tests(coei.d, group = "COEI", distrib = "nbinom+zi")
+dredge_count_models(coei.d, group = "COEI", distrib = "nbinom+zi")
+summary(coei_avgmod)
+confint(coei_avgmod)
+sw(coei_avgmod)["cond(year)"] ## No support for year trend
 
 ## Common Loon
-distribution_test(sbmd, group = "COLO", autocorrelated = T)
-model_tests(sbmd, group = "COLO", distrib = "nbinom", autocorrelated = T)
-dredge_count_models(sbmd, group = "COLO", distrib = "nbinom", autocorrelated = T)
-test_final_mod(colo_topmod)
-summary(colo_topmod)
+colo.d <- sbmd %>%
+  filter(species == "COLO") %>%
+  ungroup() %>% 
+  select(-c(species, date, total.obs.mins)) %>%
+  na.omit(.) %>% 
+  mutate(year = scale(year),
+         doy = scale(doy),
+         tsm = scale(tsm),
+         pressure = scale(pressure),
+         wind.speed = scale(wind.speed),
+         wind.dir.cos = scale(wind.dir.cos),
+         wind.dir.sin = scale(wind.dir.sin),
+         obs.hours = scale(obs.hours))
+
+distribution_test(colo.d, group = "COLO")
+model_tests(colo.d, group = "COLO", distrib = "nbinom")
+dredge_count_models(colo.d, group = "COLO", distrib = "nbinom")
+summary(colo_avgmod)
+confint(colo_avgmod)
+sw(colo_avgmod)["cond(year)"] ## No support for year trend
 
 ## Double-crested Cormorant
-distribution_test(sbmd, group = "DCCO", autocorrelated = T) #*Zero-inflated doesn't converge, but use nbinom
-model_tests(sbmd, group = "DCCO", distrib = "nbinom", autocorrelated = T) #**Autocorrelated
-dredge_count_models(sbmd, group = "DCCO", distrib = "nbinom", autocorrelated = T)
-test_final_mod(dcco_topmod)
-summary(dcco_topmod)
+dcco.d <- sbmd %>%
+  filter(species == "DCCO") %>%
+  ungroup() %>% 
+  select(-c(species, date, total.obs.mins)) %>%
+  na.omit(.) %>% 
+  mutate(year = scale(year),
+         doy = scale(doy),
+         tsm = scale(tsm),
+         pressure = scale(pressure),
+         wind.speed = scale(wind.speed),
+         wind.dir.cos = scale(wind.dir.cos),
+         wind.dir.sin = scale(wind.dir.sin),
+         obs.hours = scale(obs.hours))
+
+distribution_test(dcco.d, group = "DCCO")
+model_tests(dcco.d, group = "DCCO", distrib = "nbinom")
+dredge_count_models(dcco.d, group = "DCCO", distrib = "nbinom")
+summary(dcco_avgmod)
+confint(dcco_avgmod)
+sw(dcco_avgmod)["cond(year)"] ## Supported year trend
 
 ## Northern Gannet
-distribution_test(sbmd, group = "NOGA")
-model_tests(sbmd, group = "NOGA", distrib = "nbinom+zi")
-dredge_count_models(sbmd, group = "NOGA", distrib = "nbinom+zi")
-test_final_mod(noga_topmod)
-summary(noga_topmod)
+noga.d <- sbmd %>%
+  filter(species == "NOGA") %>%
+  ungroup() %>% 
+  select(-c(species, date, total.obs.mins)) %>%
+  na.omit(.) %>% 
+  mutate(year = scale(year),
+         doy = scale(doy),
+         tsm = scale(tsm),
+         pressure = scale(pressure),
+         wind.speed = scale(wind.speed),
+         wind.dir.cos = scale(wind.dir.cos),
+         wind.dir.sin = scale(wind.dir.sin),
+         obs.hours = scale(obs.hours))
+
+distribution_test(noga.d, group = "NOGA")
+model_tests(noga.d, group = "NOGA", distrib = "nbinom+zi")
+dredge_count_models(noga.d, group = "NOGA", distrib = "nbinom+zi")
+summary(noga_avgmod)
+confint(noga_avgmod)
+sw(noga_avgmod)["cond(year)"] ## No support for year trend
 
 ## Surf Scoter
-distribution_test(sbmd, group = "SUSC")
-model_tests(sbmd, group = "SUSC", distrib = "nbinom")
-dredge_count_models(sbmd, group = "SUSC", distrib = "nbinom")
-test_final_mod(susc_topmod, outlieryes = T)
-summary(susc_topmod)
+susc.d <- sbmd %>%
+  filter(species == "SUSC") %>%
+  ungroup() %>% 
+  select(-c(species, date, total.obs.mins)) %>%
+  na.omit(.) %>% 
+  mutate(year = scale(year),
+         doy = scale(doy),
+         tsm = scale(tsm),
+         pressure = scale(pressure),
+         wind.speed = scale(wind.speed),
+         wind.dir.cos = scale(wind.dir.cos),
+         wind.dir.sin = scale(wind.dir.sin),
+         obs.hours = scale(obs.hours))
+
+distribution_test(susc.d, group = "SUSC")
+model_tests(susc.d, group = "SUSC", distrib = "nbinom")
+dredge_count_models(susc.d, group = "SUSC", distrib = "nbinom")
+summary(susc_avgmod)
+confint(susc_avgmod)
+sw(susc_avgmod)["cond(year)"] ## No support for year trend
 
 ## White-winged Scoter
-distribution_test(sbmd, group = "WWSC")
-model_tests(sbmd, group = "WWSC", distrib = "nbinom")
-dredge_count_models(sbmd, group = "WWSC", distrib = "nbinom")
-test_final_mod(wwsc_topmod, outlieryes = T)
-summary(wwsc_topmod)
+wwsc.d <- sbmd %>%
+  filter(species == "WWSC") %>%
+  ungroup() %>% 
+  select(-c(species, date, total.obs.mins)) %>%
+  na.omit(.) %>% 
+  mutate(year = scale(year),
+         doy = scale(doy),
+         tsm = scale(tsm),
+         pressure = scale(pressure),
+         wind.speed = scale(wind.speed),
+         wind.dir.cos = scale(wind.dir.cos),
+         wind.dir.sin = scale(wind.dir.sin),
+         obs.hours = scale(obs.hours))
+
+distribution_test(wwsc.d, group = "WWSC")
+model_tests(wwsc.d, group = "WWSC", distrib = "nbinom")
+dredge_count_models(wwsc.d, group = "WWSC", distrib = "nbinom")
+summary(wwsc_avgmod)
+confint(wwsc_avgmod)
+sw(wwsc_avgmod)["cond(year)"] ## No support for year trend
 
 ## Black Scoter
-distribution_test(sbmd, group = "BLSC")
-model_tests(sbmd, group = "BLSC", distrib = "nbinom")
-dredge_count_models(sbmd, group = "BLSC", distrib = "nbinom")
-test_final_mod(blsc_topmod)
-summary(blsc_topmod)
+blsc.d <- sbmd %>%
+  filter(species == "BLSC") %>%
+  ungroup() %>% 
+  select(-c(species, date, total.obs.mins)) %>%
+  na.omit(.) %>% 
+  mutate(year = scale(year),
+         doy = scale(doy),
+         tsm = scale(tsm),
+         pressure = scale(pressure),
+         wind.speed = scale(wind.speed),
+         wind.dir.cos = scale(wind.dir.cos),
+         wind.dir.sin = scale(wind.dir.sin),
+         obs.hours = scale(obs.hours))
+
+distribution_test(blsc.d, group = "BLSC")
+model_tests(blsc.d, group = "BLSC", distrib = "nbinom")
+dredge_count_models(blsc.d, group = "BLSC", distrib = "nbinom")
+summary(blsc_avgmod)
+confint(blsc_avgmod)
+sw(blsc_avgmod)["cond(year)"] ## No support for year trend
 
 ## Great Cormorant
-distribution_test(sbmd, group = "GRCO")
-model_tests(sbmd, group = "GRCO", distrib = "nbinom")
-dredge_count_models(sbmd, group = "GRCO", distrib = "nbinom")
-test_final_mod(grco_topmod)
-summary(grco_topmod)
+grco.d <- sbmd %>%
+  filter(species == "GRCO") %>%
+  ungroup() %>% 
+  select(-c(species, date, total.obs.mins)) %>%
+  na.omit(.) %>% 
+  mutate(year = scale(year),
+         doy = scale(doy),
+         tsm = scale(tsm),
+         pressure = scale(pressure),
+         wind.speed = scale(wind.speed),
+         wind.dir.cos = scale(wind.dir.cos),
+         wind.dir.sin = scale(wind.dir.sin),
+         obs.hours = scale(obs.hours))
+
+distribution_test(grco.d, group = "GRCO")
+model_tests(grco.d, group = "GRCO", distrib = "nbinom")
+dredge_count_models(grco.d, group = "GRCO", distrib = "nbinom")
+summary(grco_avgmod)
+confint(grco_avgmod)
+sw(grco_avgmod)["cond(year)"] ## Supported year trend
 
 ## Red-breasted Merganser
-distribution_test(sbmd, group = "RBME")
-model_tests(sbmd, group = "RBME", distrib = "nbinom")
-dredge_count_models(sbmd, group = "RBME", distrib = "nbinom")
-test_final_mod(rbme_topmod)
-summary(rbme_topmod)
+rbme.d <- sbmd %>%
+  filter(species == "RBME") %>%
+  ungroup() %>% 
+  select(-c(species, date, total.obs.mins)) %>%
+  na.omit(.) %>% 
+  mutate(year = scale(year),
+         doy = scale(doy),
+         tsm = scale(tsm),
+         pressure = scale(pressure),
+         wind.speed = scale(wind.speed),
+         wind.dir.cos = scale(wind.dir.cos),
+         wind.dir.sin = scale(wind.dir.sin),
+         obs.hours = scale(obs.hours))
+
+distribution_test(rbme.d, group = "RBME")
+model_tests(rbme.d, group = "RBME", distrib = "nbinom")
+dredge_count_models(rbme.d, group = "RBME", distrib = "nbinom")
+summary(rbme_avgmod)
+confint(rbme_avgmod)
+sw(rbme_avgmod)["cond(year)"] ## Supported year trend
 
 ## Red-throated Loon
-distribution_test(sbmd, group = "RTLO")
-model_tests(sbmd, group = "RTLO", distrib = "nbinom")
-dredge_count_models(sbmd, group = "RTLO", distrib = "nbinom")
-test_final_mod(rtlo_topmod)
-summary(rtlo_topmod)
+rtlo.d <- sbmd %>%
+  filter(species == "RTLO") %>%
+  ungroup() %>% 
+  select(-c(species, date, total.obs.mins)) %>%
+  na.omit(.) %>% 
+  mutate(year = scale(year),
+         doy = scale(doy),
+         tsm = scale(tsm),
+         pressure = scale(pressure),
+         wind.speed = scale(wind.speed),
+         wind.dir.cos = scale(wind.dir.cos),
+         wind.dir.sin = scale(wind.dir.sin),
+         obs.hours = scale(obs.hours))
+
+distribution_test(rtlo.d, group = "RTLO")
+model_tests(rtlo.d, group = "RTLO", distrib = "nbinom")
+dredge_count_models(rtlo.d, group = "RTLO", distrib = "nbinom")
+summary(rtlo_avgmod)
+confint(rtlo_avgmod)
+sw(rtlo_avgmod)["cond(year)"] ## Supported year trend
 
 ## Long-tailed Duck
-distribution_test(sbmd, group = "LTDU")
-model_tests(sbmd, group = "LTDU", distrib = "nbinom")
-dredge_count_models(sbmd, group = "LTDU", distrib = "nbinom")
-test_final_mod(ltdu_topmod)
-summary(ltdu_topmod)
+ltdu.d <- sbmd %>%
+  filter(species == "LTDU") %>%
+  ungroup() %>% 
+  select(-c(species, date, total.obs.mins)) %>%
+  na.omit(.) %>% 
+  mutate(year = scale(year),
+         doy = scale(doy),
+         tsm = scale(tsm),
+         pressure = scale(pressure),
+         wind.speed = scale(wind.speed),
+         wind.dir.cos = scale(wind.dir.cos),
+         wind.dir.sin = scale(wind.dir.sin),
+         obs.hours = scale(obs.hours))
+
+distribution_test(ltdu.d, group = "LTDU")
+model_tests(ltdu.d, group = "LTDU", distrib = "nbinom")
+dredge_count_models(ltdu.d, group = "LTDU", distrib = "nbinom")
+summary(ltdu_avgmod)
+confint(ltdu_avgmod)
+sw(ltdu_avgmod)["cond(year)"] ## No support for year trend
 
 ## Black Guillemot
-distribution_test(sbmd, group = "BLGU")
-model_tests(sbmd, group = "BLGU", distrib = "nbinom")
-dredge_count_models(sbmd, group = "BLGU", distrib = "nbinom")
-test_final_mod(blgu_topmod)
-summary(blgu_topmod)
+blgu.d <- sbmd %>%
+  filter(species == "BLGU") %>%
+  ungroup() %>% 
+  select(-c(species, date, total.obs.mins)) %>%
+  na.omit(.) %>% 
+  mutate(year = scale(year),
+         doy = scale(doy),
+         tsm = scale(tsm),
+         pressure = scale(pressure),
+         wind.speed = scale(wind.speed),
+         wind.dir.cos = scale(wind.dir.cos),
+         wind.dir.sin = scale(wind.dir.sin),
+         obs.hours = scale(obs.hours))
+
+distribution_test(blgu.d, group = "BLGU")
+model_tests(blgu.d, group = "BLGU", distrib = "nbinom")
+dredge_count_models(blgu.d, group = "BLGU", distrib = "nbinom")
+summary(blgu_avgmod)
+confint(blgu_avgmod, full = T)
+sw(blgu_avgmod)["cond(year)"] ## Supported year trend
 
 ## Red-necked Grebe
-distribution_test(sbmd, group = "RNGR")
-model_tests(sbmd, group = "RNGR", distrib = "nbinom")
-dredge_count_models(sbmd, group = "RNGR", distrib = "nbinom")
-test_final_mod(rngr_topmod)
-summary(rngr_topmod)
+rngr.d <- sbmd %>%
+  filter(species == "RNGR") %>%
+  ungroup() %>% 
+  select(-c(species, date, total.obs.mins)) %>%
+  na.omit(.) %>% 
+  mutate(year = scale(year),
+         doy = scale(doy),
+         tsm = scale(tsm),
+         pressure = scale(pressure),
+         wind.speed = scale(wind.speed),
+         wind.dir.cos = scale(wind.dir.cos),
+         wind.dir.sin = scale(wind.dir.sin),
+         obs.hours = scale(obs.hours))
+
+distribution_test(rngr.d, group = "RNGR")
+model_tests(rngr.d, group = "RNGR", distrib = "nbinom")
+dredge_count_models(rngr.d, group = "RNGR", distrib = "nbinom")
+summary(rngr_avgmod)
+confint(rngr_avgmod)
+sw(rngr_avgmod)["cond(year)"] ## Supported year trend
 
 ## Razorbill
-distribution_test(sbmd, group = "RAZO")
-model_tests(sbmd, group = "RAZO", distrib = "nbinom")
-dredge_count_models(sbmd, group = "RAZO", distrib = "nbinom")
-test_final_mod(razo_topmod)
-summary(razo_topmod)
+razo.d <- sbmd %>%
+  filter(species == "RAZO") %>%
+  ungroup() %>% 
+  select(-c(species, date, total.obs.mins)) %>%
+  na.omit(.) %>% 
+  mutate(year = scale(year),
+         doy = scale(doy),
+         tsm = scale(tsm),
+         pressure = scale(pressure),
+         wind.speed = scale(wind.speed),
+         wind.dir.cos = scale(wind.dir.cos),
+         wind.dir.sin = scale(wind.dir.sin),
+         obs.hours = scale(obs.hours))
+
+distribution_test(razo.d, group = "RAZO")
+model_tests(razo.d, group = "RAZO", distrib = "nbinom")
+dredge_count_models(razo.d, group = "RAZO", distrib = "nbinom")
+summary(razo_avgmod)
+# coefficients(razo_avgmod, full = T)['cond(year)']
+# confint(razo_avgmod, full = TRUE)
+#sw(razo_avgmod)["cond(year)"] ## No support for year trend
 
 
 
 
-#------------------------------------------------#
-####          Trend Visualization             ####
-#------------------------------------------------#
+# Create a sequence of years to predict over
+year_seq = seq(min(razo.d$year.f),
+               max(razo.d$year.f),
+               by = 0.1)
 
-### All seabirds trend
-summary(seabirds_topmod)
+# Create a sequence of scaled years to predict over
+year_scale_seq = (year_seq - mean(razo.d$year.f))/sd(razo.d$year.f)
 
+# Create a reference dataset with all predictors set to zero (their scaled average value)
+pred_dat <- as_tibble(matrix(0,
+                             nrow = length(year_seq),
+                             ncol = ncol(razo.d)))
 
-## Calculate average marginal effects for each parameter
-ame.all <- avg_slopes(seabirds_topmod)
-ame.all
+names(pred_dat) <- names(razo.d)
 
+# Replace the year and scaled year values
+pred_dat <- pred_dat %>%
+  mutate(year = year_scale_seq,
+         year.f = year_seq)
 
-## Format into table output
-ame.tab.all <- ame.all %>% 
-  mutate(ame = paste0(round(estimate, 2), " (", round(conf.low, 2), " to ", 
-                      round(conf.high, 2), ")")) %>% 
-  select(term, ame) %>% 
-  pivot_wider(names_from = term, values_from = ame) %>% 
-  mutate(species = "All seabirds",
-         year = NA,
-         tsm = NA,
-         wind.speed = NA,
-         wind.dir.cos = NA,
-         wind.dir.sin = NA) %>% 
-  select(species, year, doy, obs.hours, tsm, wind.speed, wind.dir.cos, 
-         wind.dir.sin, pressure)
+# Predict from the model averaged model
+pred <- predict(razo_avgmod,
+                newdata = pred_dat,
+                se.fit = T,
+                full = T,
+                re.form = NA,
+                type = "response")
 
+# Combine predictions
+pred_df <- pred_dat %>%
+  mutate(fit = pred$fit,
+         se = pred$se.fit)
 
-### Species specific trends
-summary(coei_topmod) 
-summary(colo_topmod) 
-summary(dcco_topmod) #y **
-summary(noga_topmod)
-summary(susc_topmod)
-summary(wwsc_topmod) #y **
-summary(blsc_topmod) 
-summary(grco_topmod) #y **
-summary(rbme_topmod) #y **
-summary(rtlo_topmod) #y **
-summary(ltdu_topmod) #y **
-summary(blgu_topmod) #y **
-summary(rngr_topmod) #y **
-summary(razo_topmod) 
+ggplot(data = pred_df,
+       aes(x = year.f,
+           y = fit)) +
+  geom_ribbon(aes(ymin = fit - se,
+                  ymax = fit + se),
+              fill = "grey") +
+  geom_line()
 
 
-## Create a list of models to enter into the ggpredict looping function
-modlist.y <- list(dcco_topmod, wwsc_topmod, grco_topmod, rbme_topmod, rtlo_topmod,
-                  ltdu_topmod, blgu_topmod, rngr_topmod)
+
+
+
+#### Trend Visualization -------------------------------------------------------
+
+## Create a list of models to enter into the prediction looping function
+avg_modlist.sp <- list(coei_avgmod, colo_avgmod, dcco_avgmod, noga_avgmod, susc_avgmod, 
+                  wwsc_avgmod, blsc_avgmod, grco_avgmod, rbme_avgmod, rtlo_avgmod,
+                  ltdu_avgmod, blgu_avgmod, rngr_avgmod, razo_avgmod)
+
+
+## List the data frames for input to the looping function
+datafr.sp <- list(coei.d, colo.d, dcco.d, noga.d, susc.d,
+                  wwsc.d, blsc.d, grco.d, rbme.d, rtlo.d,
+                  ltdu.d, blgu.d, rngr.d, razo.d)
 
 
 ## List of model names for the looping function
-spnames.y = c("DCCO", "WWSC", "GRCO", "RBME", "RTLO", "LTDU", "BLGU", "RNGR")
-
-
-## List the parameter input for the looping function
-param.y <- rep(list("year"), 8)
+spnames = c("Somateria mollissima", "Gavia immer", "Nannopterum auritum", 
+            "Morus bassanus", "Melanitta perspicillata", "Melanitta deglandi", 
+            "Melanitta americana", "Phalacrocorax carbo", "Mergus serrator",
+            "Gavia stellata", "Clangula hyemalis", "Cepphus grylle", 
+            "Podiceps grisegena", "Alca torda")
 
 
 ## Looping the models through a custom ggpredict function to return a single df
-modelpreds.y <- pmap_dfr(list(modlist.y, spnames.y, param.y), model_predictions)
+modelpreds.sp <- pmap_dfr(list(avg_modlist.sp, datafr.sp, spnames), model_predictions)
 
 
-## Plot the trends for each species using facet wrap 
-modelpreds.y %>% 
-  mutate(sciname = ifelse(group == "GRCO", "Phalacrocorax carbo", 
-                          ifelse(group == "RBME", "Mergus serrator",
-                                 ifelse(group == "RTLO", "Gavia stellata",
-                                        ifelse(group == "BLGU", "Cepphus grylle",
-                                               ifelse(group == "RNGR", "Podiceps grisegena",
-                                                      ifelse(group == "DCCO", "Nannopterum auritum",
-                                                             ifelse(group == "WWSC", "Melanitta deglandi",
-                                                                    ifelse(group == "LTDU", "Clangula hyemalis", "error")))))))),
-         sciname = factor(sciname, levels = c("Cepphus grylle", "Melanitta deglandi",
-                                              "Podiceps grisegena", "Clangula hyemalis",
-                                              "Gavia stellata", "Mergus serrator",
-                                              "Nannopterum auritum", "Phalacrocorax carbo"))) %>%
-  ggplot(aes(x = param, y = predicted, group = sciname)) + 
+## Calculate model predictions for all marine birds combined
+modpred.all <- model_predictions(seabirds_avgmod, all.mb, "Seabirds")
+
+
+## Combine into one dataset
+modpred.all.comb <- rbind(modelpreds.sp, modpred.all) %>% 
+  mutate(group = ifelse(group == "Seabirds", "All Marine Birds", group))
+
+
+## Create a data frame that denotes which species trends are supported (year supported in model)
+suptrnd <- data.frame(group = c("Seabirds" , "Somateria mollissima", "Gavia immer", "Nannopterum auritum", 
+  "Morus bassanus", "Melanitta perspicillata", "Melanitta deglandi", 
+  "Melanitta americana", "Phalacrocorax carbo", "Mergus serrator",
+  "Gavia stellata", "Clangula hyemalis", "Cepphus grylle", 
+  "Podiceps grisegena", "Alca torda"),
+  supported = c("no", "no", "no", "yes", "no", "no", "no", "no", "yes", "yes", "no",
+                "no", "no", "yes", "no")) %>% 
+  mutate(group = ifelse(group == "Seabirds", "All Marine Birds", group))
+
+
+## Join the supported trends with the emmeans predictions and style labels for plotting
+modelpreds.sup <- left_join(modpred.all.comb, suptrnd, by = "group") %>% 
+  mutate(facet_label = ifelse(supported == "yes", 
+                              paste0("<i>", group, "</i> <span style='font-size:15pt;'><b>*</b></span>"), 
+                              paste0("<i>", group, "</i>")),
+         facet_label = ifelse(group == "All Marine Birds", "All Marine Birds", facet_label))
+
+
+## Manipulate labels for facet panels
+facet_labs <- modelpreds.sup %>%
+  distinct(group, facet_label) %>%
+  tibble::deframe()
+facet_labs["BLANK"] <- ""
+
+
+# ## Combine species datasets to use for plotting data points
+# data.point.plot <- rbind(coei.d %>% mutate(group = "Somateria mollissima"), 
+#                          colo.d %>% mutate(group = "Gavia immer"), 
+#                          dcco.d %>% mutate(group = "Nannopterum auritum"), 
+#                          noga.d %>% mutate(group = "Morus bassanus"), 
+#                          susc.d %>% mutate(group = "Melanitta perspicillata"),
+#                          wwsc.d %>% mutate(group = "Melanitta deglandi"), 
+#                          blsc.d %>% mutate(group = "Melanitta americana"), 
+#                          grco.d %>% mutate(group = "Phalacrocorax carbo"), 
+#                          rbme.d %>% mutate(group = "Mergus serrator"), 
+#                          rtlo.d %>% mutate(group = "Gavia stellata"),
+#                          ltdu.d %>% mutate(group = "Clangula hyemalis"), 
+#                          blgu.d %>% mutate(group = "Cepphus grylle"), 
+#                          rngr.d %>% mutate(group = "Podiceps grisegena"), 
+#                          razo.d %>% mutate(group = "Alca torda")) %>% 
+#   left_join(., suptrnd, by = "group") %>%
+#   mutate(facet_label = ifelse(supported == "yes", paste0("<i>", group, "</i> <span style='font-size:15pt;'><b>*</b></span>"),
+#                               paste0("<i>", group, "</i>")),
+#          sciname = factor(group, levels = c("Alca torda", "Cepphus grylle", "Clangula hyemalis",
+#                                             "Gavia immer", "Gavia stellata", "Melanitta americana",
+#                                             "Melanitta deglandi", "Melanitta perspicillata",
+#                                             "Mergus serrator","Morus bassanus", "Nannopterum auritum",
+#                                             "Phalacrocorax carbo", "Podiceps grisegena",
+#                                             "Somateria mollissima")))
+
+
+## Plotting
+modelpreds.sup %>% 
+  mutate(sciname = factor(group, levels = c("All Marine Birds", "BLANK", "Alca torda", "Cepphus grylle", "Clangula hyemalis",
+                                          "Gavia immer", "Gavia stellata", "Melanitta americana",
+                                          "Melanitta deglandi", "Melanitta perspicillata",
+                                          "Mergus serrator","Morus bassanus", "Nannopterum auritum",
+                                          "Phalacrocorax carbo", "Podiceps grisegena",
+                                          "Somateria mollissima"))) %>% 
+  ggplot(aes(x = year.f, y = fit, group = sciname)) + 
   geom_line() +
-  geom_ribbon(aes(ymin = conf.low, ymax = conf.high), alpha = 0.3) + 
-  facet_wrap(vars(sciname), scales = "free_y") +
+  #geom_point(aes(x = year, y = count, group = sciname), data = data.point.plot) +
+  geom_ribbon(aes(ymin = fit - se, ymax = fit + se), alpha = 0.3) +
+  facet_wrap(~sciname, scales = "free_y", drop = F, labeller = labeller(sciname = facet_labs)) +
   theme_bw() +
   labs(x = "Year", y = "Average daily count") +
+  scale_x_continuous(breaks = seq(2016, 2025, 3)) +
   theme(panel.border = element_rect(linewidth = 0.5),
         panel.grid = element_blank(),
+        plot.margin = unit(c(3, 3, 1, 1), "mm"),
         axis.text = element_text(size = 10),
+        axis.text.x = element_text(angle = 45, vjust = 1, hjust = 1),
         axis.title = element_text(size = 11),
-        strip.text = element_text(size = 10, face = "italic"),
-        axis.title.x = element_text(margin = unit(c(5, 0, 1, 0), "mm")),
-        axis.title.y = element_text(margin = unit(c(0, 5, 0, 1), "mm")),
+        strip.text = ggtext::element_markdown(size = 10),
+        axis.title.x = element_text(margin = margin(15, 0, 3, 0)),
+        axis.title.y = element_text(margin = margin(0, 15, 0, 3)),
   )
 
 
 ## Export plot
-ggsave("outputs/forpub/seabird_sig_trend.png", height = 5.8, width = 7,
+ggsave("outputs/forpub/sp_trends_fig.png", height = 7, width = 8.8,
        units = "in", dpi = 1200)
 
 
-### Calculate marginal effects at the mean
-## Create model list
-tsum <- list(coei_topmod, colo_topmod, dcco_topmod, noga_topmod, susc_topmod,
-             wwsc_topmod, blsc_topmod, grco_topmod, rbme_topmod, rtlo_topmod,
-             ltdu_topmod, blgu_topmod, rngr_topmod, razo_topmod)
 
 
-## Build species name list
-groups <- list("Common Eider", "Common Loon", "Double-crested Cormorant", 
-               "Northern Gannet", "Surf Scoter", "White-winged Scoter", 
-               "Black Scoter", "Great Cormorant", "Red-breasted Merganser", 
-               "Red-throated Loon", "Long-tailed Duck", "Black Guillemot", 
-               "Red-necked Grebe", "Razorbill")
+#..................................................#
 
+## Table of model results
+modelres.table <- pmap_dfr(list(avg_modlist.sp, datafr.sp, spnames), btrans_dc)
 
-## Input into calc_MEM function to get marginal effects at the mean for each
-## parameter from each species model
-ames <- map2_dfr(tsum, groups, calc_AME)
-ames
+modelres.table
 
-
-## Format into table output
-ame.tab <- ames %>% 
-  mutate(ame = paste0(round(estimate, 2), " (", round(conf.low, 2), " to ", 
-                      round(conf.high, 2), ")")) %>% 
-  select(species, term, ame) %>% 
-  pivot_wider(names_from = term, values_from = ame) %>% 
-  select(species, year, doy, obs.hours, tsm, wind.speed, wind.dir.cos, 
-         wind.dir.sin, pressure) %>% 
-  bind_rows(ame.tab.all)
-
-
-## Save table
-write.csv(ame.tab, "outputs/forpub/average_marginal_effects_table.csv", row.names = F)
+write.csv(modelres.table, "outputs/forpub/species_models_results_table.csv", row.names = F)
 
 
 
 
-#------------------------------------------------#
-####            Migration Timing              ####
-#------------------------------------------------#
+
+
+#### Migration Timing ----------------------------------------------------------
 
 ## Calculate abundance-weighted mean date for each year for each species
 phendat <- sbmd %>% 
+  ungroup() %>% 
   select(species, year, doy, count) %>% 
   group_by(species, year) %>% 
-  summarize(w.mean.doy = weighted.mean(doy, count)) %>% 
-  ungroup()
+  summarize(w.mean.doy = weighted.mean(doy, count))
 
 phen_dat <- read.csv("outputs/seabird_species_stats.csv") %>% 
   as_tibble() %>% 
@@ -592,13 +823,17 @@ phen_dat <- read.csv("outputs/seabird_species_stats.csv") %>%
   mutate(species = as.factor(species))
 
 
-#------------------------------------------------#
+#..................................................#
 
 ### Produce model and outputs for all waterbirds
 ## Create model with a random effect of species to account for psuedoreplication
 m.all <- glmmTMB(w.mean.doy ~ year + (1 | species), data = phen_dat)
 summary(m.all)
-confint(m.all, 'year', level = 0.95)
+confint(m.all, 'year', level = 0.95, method = "wald")
+
+
+## Change over study periods in total days
+confint(m.all, 'year', level = 0.95, method = "wald")[,3] * (2025 - 2016)
 
 
 ## Check model residuals
@@ -606,33 +841,34 @@ sim.all = simulateResiduals(m.all, plot = T)
 
 
 ## Predict peak migration date from the model
-predict.all <- ggpredict(m.all, terms = c("year")) %>% 
+predict.all <- ggpredict(m.all, terms = c("year")) %>%
+  as.data.frame() %>% 
+  mutate(group = "All Marine Birds") %>% 
   rename(year = x)
-
-predict.all$predicted[9] - predict.all$predicted[1]
 
 
 ## Plot
-predict.all %>% 
-  ggplot(aes(year, predicted)) + 
-  geom_point(aes(year, w.mean.doy), data = phendat) + 
-  geom_line() +
-  geom_ribbon(aes(ymin = conf.low, ymax = conf.high), alpha = 0.3) +
-  labs(y = "Date", x = "Year") +
-  scale_y_continuous(labels = label_md, breaks = c(274, 288, 305, 319)) +
-  theme_bw() +
-  theme(panel.grid = element_blank(),
-        axis.title.x = element_text(margin = unit(c(5, 0, 1, 0), "mm")),
-        axis.title.y = element_text(margin = unit(c(0, 5, 0, 1), "mm")))
+# predict.all %>%
+#   ggplot(aes(year, predicted)) +
+#   geom_point(aes(year, w.mean.doy), data = phendat) +
+#   geom_line() +
+#   geom_ribbon(aes(ymin = conf.low, ymax = conf.high), alpha = 0.3) +
+#   labs(y = "Date", x = "Year") +
+#   scale_y_continuous(labels = label_md, breaks = c(274, 288, 305, 319)) +
+#   scale_x_continuous(breaks = seq(2016, 2025, 3)) +
+#   theme_bw() +
+#   theme(panel.grid = element_blank(),
+#         axis.title.x = element_text(margin = margin(5, 0, 1, 0, "mm")),
+#         axis.title.y = element_text(margin = margin(0, 5, 0, 1, "mm")))
 
 
 ## Export plot
-ggsave("outputs/forpub/seabird_mig_timing_trend.png", height = 5.7, width = 7,
-       units = "in", dpi = 1200)
+# ggsave("outputs/forpub/seabird_mig_timing_trend.png", height = 5.7, width = 7,
+#        units = "in", dpi = 1200)
 
 
 
-#------------------------------------------------#
+#..................................................#
 
 ### Produce model and outputs for each focal species
 ## Create model with an interaction term of year*species
@@ -649,46 +885,100 @@ testCategorical(sim.spp, phen_dat$species)
 
 
 ## Now test how each species trend compares to a slope of 0
-emms <- emtrends(m.spp, specs = "species", var = "year") %>% 
-  test(.) %>% 
-  arrange(p.value)
+emms <- emtrends(m.spp, ~ species, var = "year")
 
-emms2 <- emms %>% 
-  mutate(lci = year.trend - 1.96*SE,
-         uci = year.trend + 1.96*SE) %>% 
-  select(species, year.trend, lci, uci, SE:p.value)
+emms2 <- confint(emms) %>% 
+  arrange(-year.trend) %>% 
+  as_tibble()
 
 
 ## Write out emms table for supplement
-write.csv(emms2, "outputs/forpub/species_emms_table.csv", row.names = F)
+# write.csv(emms2, "outputs/forpub/species_emms_table.csv", row.names = F)
 
 
-## Predict peak migration date for each species from the model
+## Predict abundance-weighted mean date for each species from the model
 predict.spp <- ggpredict(m.spp, terms = c("year", "species")) %>% 
-  rename(year = x, species = group)
+  rename(year = x)
 
 
-## Plot
-predict.spp %>% 
-  ggplot(aes(year, predicted)) + 
-  geom_point(aes(year, w.mean.doy), data = phen_dat) + 
-  geom_line() +
+## Combine predictions for plotting into one dataset
+pred.awm.comb <- rbind(predict.spp, predict.all)
+
+
+## Create a data frame that denotes which species trends are supported (year supported in model)
+supdatetrnd <- data.frame(group = c("All Marine Birds", "Somateria mollissima", "Gavia immer", "Nannopterum auritum", 
+                                "Morus bassanus", "Melanitta perspicillata", "Melanitta deglandi", 
+                                "Melanitta americana", "Phalacrocorax carbo", "Mergus serrator",
+                                "Gavia stellata", "Clangula hyemalis", "Cepphus grylle", 
+                                "Podiceps grisegena", "Alca torda"),
+                          supported = c("yes", "no", "no", "no", "no", "no", "no", "no", "no", "no", "no",
+                                        "yes", "no", "yes", "yes"))
+
+
+## Join the supported trends with the predictions and style labels for plotting
+mod.sup.join <- as.data.frame(left_join(pred.awm.comb, supdatetrnd, by = "group")) %>% 
+  mutate(facet_label = ifelse(supported == "yes", 
+                              paste0("<i>", group, "</i> <span style='font-size:15pt;'><b>*</b></span>"), 
+                              paste0("<i>", group, "</i>")),
+         facet_label = ifelse(group == "All Marine Birds", "All Marine Birds <span style='font-size:15pt;'><b>*</b></span>", facet_label))
+
+
+## Manipulate labels for facet panels
+facet_labs2 <- mod.sup.join %>%
+  distinct(group, facet_label) %>%
+  tibble::deframe()
+facet_labs2["BLANK"] <- ""
+
+
+## Make point data for plotting
+amb.pd <- phen_dat %>% 
+  mutate(sciname = "All Marine Birds") %>% 
+  select(sciname, spcode, year, w.mean.doy)
+
+phenplotd <- phen_dat %>% 
+  rename(sciname = species) %>% 
+  rbind(amb.pd) %>% 
+  mutate(sciname = factor(sciname, levels = c("All Marine Birds", "BLANK", "Alca torda", "Cepphus grylle", "Clangula hyemalis",
+                                            "Gavia immer", "Gavia stellata", "Melanitta americana",
+                                            "Melanitta deglandi", "Melanitta perspicillata",
+                                            "Mergus serrator","Morus bassanus", "Nannopterum auritum",
+                                            "Phalacrocorax carbo", "Podiceps grisegena",
+                                            "Somateria mollissima")))
+
+
+## Plotting
+mod.sup.join %>% 
+  as_tibble() %>% 
+  mutate(sciname = factor(group, levels = c("All Marine Birds", "BLANK", "Alca torda", "Cepphus grylle", "Clangula hyemalis",
+                                            "Gavia immer", "Gavia stellata", "Melanitta americana",
+                                            "Melanitta deglandi", "Melanitta perspicillata",
+                                            "Mergus serrator","Morus bassanus", "Nannopterum auritum",
+                                            "Phalacrocorax carbo", "Podiceps grisegena",
+                                            "Somateria mollissima"))) %>%
+  ggplot(aes(x = year, y = predicted, group = sciname)) + 
+  geom_point(aes(year, w.mean.doy), data = phenplotd) + 
   geom_ribbon(aes(ymin = conf.low, ymax = conf.high), alpha = 0.3) +
-  facet_wrap("species") +
+  geom_line() +
+  facet_wrap(~sciname, drop = F, labeller = labeller(sciname = facet_labs2)) +
+  theme_bw() +
   labs(y = "Date", x = "Year") +
   scale_y_continuous(labels = label_md, breaks = c(274, 288, 305, 319)) +
-  scale_x_continuous(breaks = c(2017, 2019, 2021, 2023)) +
-  theme_bw() +
-  theme(panel.grid = element_blank(),
-        strip.text = element_text(face = "italic"),
-        axis.title.x = element_text(margin = unit(c(5, 0, 1, 0), "mm")),
-        axis.title.y = element_text(margin = unit(c(0, 5, 0, 1), "mm")))
+  scale_x_continuous(breaks = seq(2016, 2025, 3)) +
+  theme(panel.border = element_rect(linewidth = 0.5),
+        panel.grid = element_blank(),
+        plot.margin = unit(c(3, 3, 1, 1), "mm"),
+        axis.text = element_text(size = 10),
+        axis.text.x = element_text(angle = 45, vjust = 1, hjust=1),
+        axis.title = element_text(size = 11),
+        strip.text = ggtext::element_markdown(size = 10),
+        axis.title.x = element_text(margin = margin(15, 0, 3, 0)),
+        axis.title.y = element_text(margin = margin(0, 15, 0, 3)),
+  )
 
 
 ## Export plot
-ggsave("outputs/forpub/species_mig_timing_trend.png", height = 6.5, width = 7,
+ggsave("outputs/forpub/species_mig_timing_trend.png", height = 7, width = 8,
        units = "in", dpi = 1200)
-
 
 
 

@@ -1,0 +1,15 @@
+species,beta.est,low.CI,upp.CI,percent.change,perc.low.CI,perc.upp.CI
+Alca torda,0.05,-0.10,0.20,4.85,-9.74,21.79
+Cepphus grylle,-0.11,-0.24,0.01,-10.80,-21.44,1.27
+Clangula hyemalis,0.05,-0.06,0.16,4.86,-5.92,16.86
+Gavia immer,0.01,-0.02,0.03,0.63,-2.19,3.54
+Gavia stellata,0.12,0.00,0.23,12.21,-0.09,26.02
+Melanitta americana,0.00,-0.04,0.05,0.40,-4.22,5.25
+Melanitta deglandi,-0.01,-0.07,0.04,-1.19,-6.44,4.36
+Melanitta perspicillata,0.02,-0.05,0.08,1.70,-4.69,8.51
+Mergus serrator,0.24,0.15,0.33,27.52,16.53,39.53
+Morus bassanus,0.00,-0.04,0.03,-0.33,-3.54,2.99
+Nannopterum auritum,0.10,0.02,0.19,10.65,1.66,20.44
+Phalacrocorax carbo,0.23,0.15,0.32,25.95,15.62,37.19
+Podiceps grisegena,-0.18,-0.34,-0.03,-16.86,-28.54,-3.28
+Somateria mollissima,0.00,-0.03,0.03,-0.29,-3.06,2.56

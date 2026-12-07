@@ -1194,7 +1194,7 @@ cleaned_data2023 <- left_join(bird_data2023, envar2023, by = "date") %>%
 
 ### Environmental Variables
 ## Read in and format data for env. variable function
-fulldata2024 <- tibble(read.csv("data/SeaWatch_2024_data.csv")) %>%
+fulldata2024 <- tibble(read.csv("data/yearly_raw_data/SeaWatch_2024_data.csv")) %>%
   select(-X) %>% 
   filter(Date != "")
 
@@ -1331,19 +1331,18 @@ cleaned_data2024 <- left_join(bird_data2024, envar2024, by = "date") %>%
 
 
 ## Fix env. vars, have to deal with some manually outside of R
-cleaned_data2024 %>% 
-  select(date, time.of.obs, wind.dir.speed, visibility) %>% 
-  distinct() %>% 
-  mutate(wind.direction = str_extract(wind.dir.speed, "^\\w*"),
-         wind.direction = str_replace(wind.direction, "Calm", NA_character_),
-         start.time = str_extract(time.of.obs, "^\\d*")) %>% 
-  write.csv(., "data/sea_watch_2024_extra_data.csv", row.names = F)
-
+# cleaned_data2024 %>% 
+#   select(date, time.of.obs, wind.dir.speed, visibility) %>% 
+#   distinct() %>% 
+#   mutate(wind.direction = str_extract(wind.dir.speed, "^\\w*"),
+#          wind.direction = str_replace(wind.direction, "Calm", NA_character_),
+#          start.time = str_extract(time.of.obs, "^\\d*")) %>% 
+#   write.csv(., "data/sea_watch_2024_extra_data.csv", row.names = F)
 
 
 
 #------------------------------------------------#
-####            All years data set            ####
+####       All years data set (up to 2024)    ####
 #------------------------------------------------#
 
 ## Creating the full data set with all years of data
@@ -1423,6 +1422,185 @@ final_data <- complete_data %>%
   
 
 # write.csv(final_data, "data/sea_watch_cleaned_data.csv", row.names = F)
+
+
+
+
+
+
+#------------------------------------------------#
+####     Read and Clean Manipulated Data      ####
+#------------------------------------------------#
+
+## Clean
+swdat <- tibble(read.csv("data/sea_watch_cleaned_data_20241216.csv")) %>% 
+  select(-c(time.of.obs, start.time.2, wind.dir.speed, visibility)) %>% 
+  rename(observer = principle.observer,
+         count = day.total) %>% 
+  mutate(date = as.Date(date),
+         start.datetime = paste(date, start.time),
+         start.datetime = gsub("\\d*\\-\\d*\\-\\d*\\s\\NA", "NA", start.datetime),
+         start.datetime = ifelse(start.datetime == "NA", NA, start.datetime),
+         start.datetime = ymd_hm(start.datetime, tz = "America/New_York"),
+         observer = ifelse(observer == "SB/ZK", "SB/RZK", observer),
+         observer = ifelse(observer == "RZK/SB", "SB/RZK", observer),
+         observer = ifelse(observer == "STB/RZK", "SB/RZK", observer),
+         observer = ifelse(observer == "ZK", "RZK", observer),
+         species = ifelse(species == "SUSC/BLSC", "BLSC/SUSC", species)) %>% 
+  filter(year != 2014 & year != 2015,
+         species != "GBBG",
+         species != "HERG") %>% 
+  select(-c(wind.direction, visibility.score))
+
+
+
+
+
+#------------------------------------------------#
+####                 Add 2025                 ####
+#------------------------------------------------#
+
+### Environmental Variables
+## Read in and format data for further cleaning
+fulldata2025 <- tibble(read.csv("data/yearly_raw_data/Seawatch_hourly_data_2025.csv")) %>%
+  mutate(date = as.Date(date, format = "%m/%d/%Y"),
+         date = if_else(year(date) < 100, date %m+% years(2000), date),
+         observer = ifelse(observer == "CM, SB", "CM/SB", observer),
+         observer = ifelse(observer == "SB, GA", "SB/GA", observer),
+         alpha.code = trimws(alpha.code)) %>% 
+  select(species = alpha.code, date, year, count, observer, start.time, end.time)
+
+
+## Format all the environmental variable for final ouput
+envar2025 <- fulldata2025 %>% 
+  select(date, year, observer, start.time, end.time) %>% 
+  group_by(date, year, observer) %>% 
+  summarise(earliest_start = min(parse_date_time(start.time, "I:M:S p")),
+            latest_end = max(parse_date_time(end.time, "I:M:S p")),
+            .groups = "drop") %>%
+  mutate(start.time = format(earliest_start, "%I:%M %p"),
+         end.time = format(latest_end, "%I:%M %p"),
+         start = parse_date_time(start.time, "I:M p"),
+         end = parse_date_time(end.time, "I:M p"),
+         total.obs.mins = as.numeric(difftime(end, start, units = "mins")),
+         start.time = str_extract(start.time, "^\\d{1,2}:\\d{2}"),
+         start.datetime = paste(date, start.time),
+         start.datetime = ymd_hm(start.datetime, tz = "America/New_York"),
+         obs.hours = total.obs.mins/60) %>% 
+  select(date, year, total.obs.mins, obs.hours, observer, start.time, start.datetime)
+
+
+## Checking for errors in env. variables data
+## Observation minutes
+envar2025 %>% 
+  distinct(total.obs.mins) %>% 
+  print(n = nrow(.))
+
+## Date
+envar2025 %>% 
+  select(date) %>% 
+  group_by(date) %>% 
+  count(.) %>% 
+  arrange(n) %>% 
+  print(n = nrow(.))
+
+
+
+#------------------------------------------------#
+
+### Bird count data
+## Now deal with the birds count data
+bird_data2025 <- fulldata2025 %>% 
+  group_by(date, species) %>% 
+  summarise(count = sum(count)) %>% 
+  arrange(date) %>% 
+  mutate(species = ifelse(species == "DDCO", "DCCO", species),
+         species = ifelse(species == "Null sp.", "Gull sp.", species),
+         species = ifelse(species == "Shorb. sp", "Shorb. sp.", species),
+         species = ifelse(species == "WATERbird sp.", "Waterbird sp.", species),
+         species = ifelse(species == "SCoter sp.", "Scoter sp.", species),
+         species = ifelse(species == "CAGO", "CANG", species),
+         species = ifelse(species == "LOON sp.", "Loon sp.", species))
+
+
+## Checking for errors in the bird data
+## Date
+bird_data2025 %>% 
+  select(date) %>% 
+  group_by(date) %>% 
+  count(.) %>% 
+  arrange(n) %>% 
+  print(n = nrow(.))
+
+## Species
+bird_data2025 %>% 
+  select(species) %>% 
+  group_by(species) %>% 
+  count(.) %>% 
+  arrange(n) %>% 
+  print(n = nrow(.))
+
+
+## Combine the cleaned bird count data with the cleaned env. variables
+cleaned_data2025 <- left_join(bird_data2025, envar2025, by = "date") %>% 
+  mutate(count.p.hour = count/obs.hours) %>% 
+  select(species, date, year, total.obs.mins, obs.hours, count, count.p.hour, 
+         observer, start.time, start.datetime) %>% 
+  ungroup
+
+
+## Export the cleaned years data
+# write.csv(cleaned_data2025, "data/yearly_cleaned_data/sea_watch_2025_data.csv", row.names = F)
+
+
+
+### Combine with swdat
+swdat2025 <- rbind(swdat, cleaned_data2025)
+
+
+
+#------------------------------------------------#
+####           Add in Weather Data            ####
+#------------------------------------------------#
+
+## Read in weather data from the Schoodic D2258 weather station
+schweather <- read.csv("data/Schoodic_weather_data_D2258_20260622.csv") %>% 
+  filter(altimeter_set_1 != "Pascals") %>% 
+  as_tibble() %>% 
+  rename_with(., ~str_remove(., "_set_1d"), .cols = everything()) %>% 
+  rename_with(., ~str_remove(., "_set_1"), .cols = everything()) %>% 
+  rename_with(., tolower, .cols = everything()) %>% 
+  rename_with(., ~str_replace_all(., "_", "."), .cols = everything()) %>% 
+  select(date.time, wind.speed, wind.direction, pressure) %>% 
+  mutate(datetime = as_datetime(date.time, tz = "America/New_York"),
+         date = date(datetime),
+         wind.speed = as.numeric(wind.speed),
+         wind.direction = as.numeric(wind.direction),
+         pressure = round(as.numeric(pressure), digits = 3))
+
+
+## Get a list of the dates of survey from the seawatch data
+dates <- swdat2025 %>% 
+  select(date, total.obs.mins) %>% 
+  distinct() %>% 
+  filter(total.obs.mins > 0) %>% 
+  select(date)
+
+
+## Run a pmap function for each date and time combination, looping it through
+## the avg_weather() function and compiling all into one long data frame
+avgweatherdat <- map_dfr(dates$date, avg_windp)
+
+
+## Join this onto seawatch data for modelling
+swdat2 <- swdat2025 %>% 
+  left_join(., avgweatherdat, by = "date")
+
+
+
+## Final export for analysis
+write.csv(swdat2, "data/seawatch_cleaned_data_final.csv", row.names = F)
+
 
 
 
